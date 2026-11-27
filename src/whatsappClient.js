@@ -1079,7 +1079,38 @@ function waitForMessageAck(rawId, timeoutMs) {
   });
 }
 
-async function sendContactMessage({ contact, message, imageBase64, imageFilename }) {
+async function resolveExecutionGroup(preferredContacts = {}) {
+  const ready = requireReadyClient();
+  const groups = (await listGroups()).filter(group => group.name.trim().toLowerCase() === "execution");
+  if (groups.length !== 1) throw new Error("Select one WhatsApp group named Execution.");
+  const groupId = groups[0].id;
+  const chat = await ready.getChatById(groupId);
+  const contacts = await Promise.all((chat.participants || []).map(async participant => {
+    const id = participant.id._serialized;
+    try { return { id, contact: await ready.getContactById(id) }; }
+    catch { return { id, contact: {} }; }
+  }));
+  const mentions = ["Debbie", "Jawa", "Kim"].map(name => {
+    const configured = String(preferredContacts[name] || "").trim();
+    const targetNumber = /^[+0-9(). -]+$/.test(configured) ? configured.replace(/\D/g, "") : "";
+    const targetName = (targetNumber ? name : configured || name).toLowerCase();
+    const matches = contacts.filter(({id, contact}) => {
+      const numbers = [id.split("@")[0], contact.number].filter(Boolean).map(value => String(value).replace(/\D/g, ""));
+      if (targetNumber && numbers.includes(targetNumber)) return true;
+      return [contact.name, contact.pushname, contact.shortName]
+        .some(value => {
+          const normalized = String(value || "").toLowerCase();
+          return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).includes(targetName));
+        });
+    });
+    if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in Execution.`);
+    return matches[0].id;
+  });
+  if (new Set(mentions).size !== 3) throw new Error("Execution mentions must identify three different staff members.");
+  return { groupId, mentions };
+}
+
+async function sendContactMessage({ contact, message, imageBase64, imageFilename, mentions }) {
   const readyClient = requireReadyClient();
 
   const media = buildImageMedia(imageBase64, imageFilename);
@@ -1131,7 +1162,7 @@ async function sendContactMessage({ contact, message, imageBase64, imageFilename
         sendMediaAsDocument: !contactId.endsWith("@g.us"),
       });
     } else {
-      sentMessage = await readyClient.sendMessage(contactId, message);
+      sentMessage = await readyClient.sendMessage(contactId, message, mentions ? { mentions } : undefined);
     }
   } catch (error) {
     createdWatcher.cancel();
@@ -1207,6 +1238,7 @@ module.exports = {
   getSenderIdentity,
   getQrDataUrl,
   listGroups,
+  resolveExecutionGroup,
   listInboundMessages,
   appendInboundMessage,
   sendGroupMessage,

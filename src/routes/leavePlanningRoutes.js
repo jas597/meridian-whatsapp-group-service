@@ -64,25 +64,44 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   return res.status(outcome.statusCode).json(outcome.body);
  });
 
- router.post('/leave-planning/send',async(req,res)=>{
+ router.post('/leave-planning/execution-status',async(req,res)=>{
+  if(!identity().ready)return res.status(409).json({ready:false,error:'Reconnect Meridian business WhatsApp.'});
+  try {
+   await whatsappClient.resolveExecutionGroup(req.body?.contacts);
+   return res.json({ready:true,sender:EXPECTED_SENDER});
+  } catch(error) {
+   return res.status(409).json({ready:false,error:error.message});
+  }
+ });
+ router.post(['/leave-planning/send','/leave-planning/send-execution'],async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{groupId,message}=req.body||{};
+  const execution=req.path==='/leave-planning/send-execution';
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
-  if(!/^leave:[a-zA-Z0-9_:.-]{1,180}$/.test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid leave notification.');
+  if(!(execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
   const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({groupId,message}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   // Existing durable receipts take precedence even if the connection/group later changes.
   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
+  let target=groupId,mentions,body=message;
+  if(execution){
+   try {
+    ({groupId:target,mentions}=await whatsappClient.resolveExecutionGroup(req.body?.contacts));
+    body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
+   } catch(error) {return blocked(error.message);}
+  }
   try{
-   const group=selected();
-   if(!group||group.id!==groupId)return blocked('Leave Planning group is not configured.');
-   if(!(await whatsappClient.listGroups()).some(g=>g.id===groupId))return blocked('Meridian is no longer in the selected group.');
+   if(!execution){
+    const group=selected();
+    if(!group||group.id!==groupId)return blocked('Leave Planning group is not configured.');
+    if(!(await whatsappClient.listGroups()).some(g=>g.id===groupId))return blocked('Meridian is no longer in the selected group.');
+   }
    save(file,{fingerprint,...unknown},'wx');
    const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   }catch(e){if(e.code==='EEXIST')return res.status(502).json(unknown.body);return blocked('Leave notification storage or group is unavailable.');}
   let outcome=unknown;
-  try{const sent=await whatsappClient.sendContactMessage({contact:groupId,message});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};}
+  try{const sent=await whatsappClient.sendContactMessage({contact:target,message:body,...(mentions?{mentions}:{})});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};}
   catch{/* Any exception after dispatch may have sent. Never retry as a new message. */}
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
   return res.status(outcome.statusCode).json(outcome.body);
