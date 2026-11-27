@@ -1114,29 +1114,25 @@ async function resolveExecutionGroup(preferredContacts = {}) {
     } catch { /* Phone identities already readable from contacts remain usable. */ }
   }
   const phoneKey = value => String(value || "").split("@")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-  const mentions = ["Debbie", "Jawa", "Kim"].map(name => {
+  const mentions = ["Jawa", "Kim"].map(name => {
     const configured = String(preferredContacts[name] || "").trim();
     const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
-    let matches = contacts.filter(({id, contact}) => {
+    const matches = contacts.filter(({id, contact}) => {
       const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
       if (targetNumber && numbers.includes(targetNumber)) return true;
       if (targetNumber) return false;
-      const aliases = name === "Debbie" && targetName === "debbie" ? ["debbie", "debra", "deb"] : [targetName];
+      const aliases = [targetName];
       return [contact.name, contact.pushname, contact.shortName]
         .some(value => {
           const normalized = String(value || "").toLowerCase();
           return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).some(word => aliases.includes(word)));
         });
     });
-    if (!matches.length && name === "Debbie" && targetNumber) {
-      matches = contacts.filter(({contact}) =>
-        [contact.name, contact.pushname, contact.shortName].some(value => String(value || "").trim().toLowerCase() === "~debbie"));
-    }
     if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in Execution.`);
     return matches[0].id;
   });
-  if (new Set(mentions).size !== 3) throw new Error("Execution mentions must identify three different staff members.");
+  if (new Set(mentions).size !== 2) throw new Error("Execution mentions must identify two different staff members.");
   return { groupId, mentions };
 }
 
