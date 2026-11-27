@@ -1097,17 +1097,28 @@ async function resolveExecutionGroup(preferredContacts = {}) {
     try { return { id, contact: await ready.getContactById(id) }; }
     catch { return { id, contact: {} }; }
   }));
+  let phoneIds = new Map();
+  if (typeof ready.getContactLidAndPhone === "function") {
+    try {
+      const mapping = await ready.getContactLidAndPhone(contacts.map(row => row.id));
+      phoneIds = new Map(mapping.filter(entry => entry.lid && entry.pn).map(entry =>
+        [entry.lid, String(entry.pn).split("@")[0]]));
+    } catch { /* Phone identities already readable from contacts remain usable. */ }
+  }
+  const phoneKey = value => String(value || "").split("@")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
   const mentions = ["Debbie", "Jawa", "Kim"].map(name => {
     const configured = String(preferredContacts[name] || "").trim();
-    const targetNumber = /^[+0-9(). -]+$/.test(configured) ? configured.replace(/\D/g, "") : "";
+    const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
     const matches = contacts.filter(({id, contact}) => {
-      const numbers = [id.split("@")[0], contact.number].filter(Boolean).map(value => String(value).replace(/\D/g, ""));
+      const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
       if (targetNumber && numbers.includes(targetNumber)) return true;
+      if (targetNumber) return false;
+      const aliases = name === "Debbie" && targetName === "debbie" ? ["debbie", "debra", "deb"] : [targetName];
       return [contact.name, contact.pushname, contact.shortName]
         .some(value => {
           const normalized = String(value || "").toLowerCase();
-          return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).includes(targetName));
+          return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).some(word => aliases.includes(word)));
         });
     });
     if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in Execution.`);
