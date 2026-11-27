@@ -1081,8 +1081,15 @@ function waitForMessageAck(rawId, timeoutMs) {
 
 async function resolveExecutionGroup(preferredContacts = {}) {
   const ready = requireReadyClient();
-  const groups = (await listGroups()).filter(group => group.name.trim().toLowerCase() === "execution");
-  if (groups.length !== 1) throw new Error("Select one WhatsApp group named Execution.");
+  const available = await listGroups();
+  const exact = available.filter(group => group.name.trim().toLowerCase() === "execution");
+  const groups = exact.length ? exact : available.filter(group =>
+    /\bexecution\b/i.test(group.name) && !/\b(old|archive|test|training)\b/i.test(group.name));
+  if (groups.length !== 1) {
+    logger.warn({exactMatches:exact.length, executionMatches:groups.length},
+      "Execution WhatsApp group could not be uniquely identified");
+    throw new Error("Select one WhatsApp group named Execution.");
+  }
   const groupId = groups[0].id;
   const chat = await ready.getChatById(groupId);
   const contacts = await Promise.all((chat.participants || []).map(async participant => {
