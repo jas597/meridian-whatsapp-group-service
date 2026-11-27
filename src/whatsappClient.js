@@ -1100,7 +1100,15 @@ async function resolveExecutionGroup(preferredContacts = {}) {
   let phoneIds = new Map();
   if (typeof ready.getContactLidAndPhone === "function") {
     try {
-      const mapping = await ready.getContactLidAndPhone(contacts.map(row => row.id));
+      const mapping = await ready.getContactLidAndPhone([...new Set([
+        ...contacts.map(row => row.id),
+        ...Object.values(preferredContacts)
+          .filter(value => typeof value === "string" && /^[+0-9(). -]+$/.test(value.trim()))
+          .map(value => {
+            const digits = value.replace(/\D/g, "");
+            return (digits.length === 10 ? "1" + digits : digits) + "@c.us";
+          })
+      ])]);
       phoneIds = new Map(mapping.filter(entry => entry.lid && entry.pn).map(entry =>
         [entry.lid, String(entry.pn).split("@")[0]]));
     } catch { /* Phone identities already readable from contacts remain usable. */ }
@@ -1110,7 +1118,7 @@ async function resolveExecutionGroup(preferredContacts = {}) {
     const configured = String(preferredContacts[name] || "").trim();
     const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
-    const matches = contacts.filter(({id, contact}) => {
+    let matches = contacts.filter(({id, contact}) => {
       const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
       if (targetNumber && numbers.includes(targetNumber)) return true;
       if (targetNumber) return false;
@@ -1121,6 +1129,10 @@ async function resolveExecutionGroup(preferredContacts = {}) {
           return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).some(word => aliases.includes(word)));
         });
     });
+    if (!matches.length && name === "Debbie" && targetNumber) {
+      matches = contacts.filter(({contact}) =>
+        [contact.name, contact.pushname, contact.shortName].some(value => String(value || "").trim().toLowerCase() === "~debbie"));
+    }
     if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in Execution.`);
     return matches[0].id;
   });
