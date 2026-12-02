@@ -1090,7 +1090,17 @@ async function resolveExecutionGroup(preferredContacts = {}) {
       "Execution WhatsApp group could not be uniquely identified");
     throw new Error("Select one WhatsApp group named Execution.");
   }
-  const groupId = groups[0].id;
+  return resolveGroupMembers(ready, groups[0].id, "Execution", ["Jawa", "Kim"], preferredContacts);
+}
+
+async function resolveSalesGroup(preferredContacts = {}) {
+  const ready = requireReadyClient();
+  const sales = (await listGroups()).filter(g => g.name.trim().toLowerCase() === "sales");
+  if (sales.length !== 1) throw new Error("Could not identify one Sales group.");
+  return resolveGroupMembers(ready, sales[0].id, "Sales", ["Maria", "Marcus"], preferredContacts);
+}
+
+async function resolveGroupMembers(ready, groupId, groupName, names, preferredContacts) {
   const chat = await ready.getChatById(groupId);
   const contacts = await Promise.all((chat.participants || []).map(async participant => {
     const id = participant.id._serialized;
@@ -1114,7 +1124,7 @@ async function resolveExecutionGroup(preferredContacts = {}) {
     } catch { /* Phone identities already readable from contacts remain usable. */ }
   }
   const phoneKey = value => String(value || "").split("@")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-  const mentions = ["Jawa", "Kim"].map(name => {
+  const mentions = names.map(name => {
     const configured = String(preferredContacts[name] || "").trim();
     const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
@@ -1129,10 +1139,10 @@ async function resolveExecutionGroup(preferredContacts = {}) {
           return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).some(word => aliases.includes(word)));
         });
     });
-    if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in Execution.`);
+    if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in ${groupName}.`);
     return matches[0].id;
   });
-  if (new Set(mentions).size !== 2) throw new Error("Execution mentions must identify two different staff members.");
+  if (new Set(mentions).size !== 2) throw new Error("The mentions must identify two different staff members.");
   return { groupId, mentions };
 }
 
@@ -1265,6 +1275,7 @@ module.exports = {
   getQrDataUrl,
   listGroups,
   resolveExecutionGroup,
+  resolveSalesGroup,
   listInboundMessages,
   appendInboundMessage,
   sendGroupMessage,

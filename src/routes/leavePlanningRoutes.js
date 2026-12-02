@@ -42,6 +42,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
  });
  router.post('/leave-planning/send-contact',async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{contact,message,imageBase64,imageFilename}=req.body||{};
+  const sales=req.path==='/leave-planning/send-eventa-sales';
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
   if(!/^brief:[a-zA-Z0-9_:.-]{1,180}$/.test(key)||typeof contact!=='string'||!contact.trim()||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid internal brief notification.');
   if(imageBase64!=null&&typeof imageBase64!=='string')return blocked('Invalid brief image.');
@@ -64,20 +65,22 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   return res.status(outcome.statusCode).json(outcome.body);
  });
 
- router.post('/leave-planning/execution-status',async(req,res)=>{
+ router.post(['/leave-planning/execution-status','/leave-planning/eventa-sales-status'],async(req,res)=>{
   if(!identity().ready)return res.status(409).json({ready:false,error:'Reconnect Meridian business WhatsApp.'});
   try {
-   await whatsappClient.resolveExecutionGroup(req.body?.contacts);
+   if(req.path.endsWith('/eventa-sales-status')) await whatsappClient.resolveSalesGroup(req.body?.contacts);
+   else await whatsappClient.resolveExecutionGroup(req.body?.contacts);
    return res.json({ready:true,sender:EXPECTED_SENDER});
   } catch(error) {
    return res.status(409).json({ready:false,error:error.message});
   }
  });
- router.post(['/leave-planning/send','/leave-planning/send-execution'],async(req,res)=>{
+ router.post(['/leave-planning/send','/leave-planning/send-execution','/leave-planning/send-eventa-sales'],async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{groupId,message}=req.body||{};
   const execution=req.path==='/leave-planning/send-execution';
+  const sales=req.path==='/leave-planning/send-eventa-sales';
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
-  if(!(execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
+  if(!(sales ? /^eventa-sales:[a-f0-9]{64}$/ : execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
   const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({groupId,message}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   // Existing durable receipts take precedence even if the connection/group later changes.
@@ -85,14 +88,14 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
   let target=groupId,mentions,body=message;
-  if(execution){
+  if(execution||sales){
    try {
-    ({groupId:target,mentions}=await whatsappClient.resolveExecutionGroup(req.body?.contacts));
+    ({groupId:target,mentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
     body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    } catch(error) {return blocked(error.message);}
   }
   try{
-   if(!execution){
+   if(!execution&&!sales){
     const group=selected();
     if(!group||group.id!==groupId)return blocked('Leave Planning group is not configured.');
     if(!(await whatsappClient.listGroups()).some(g=>g.id===groupId))return blocked('Meridian is no longer in the selected group.');
