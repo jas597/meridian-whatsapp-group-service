@@ -1185,7 +1185,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
 
 // Inspect only our own report in the already verified Sales chat. No chat
 // history, media bytes or participant identifiers leave the gateway.
-async function salesBriefReceipt(groupId, messageId) {
+async function salesBriefReceipt(groupId, messageId, { diagnostics = true } = {}) {
   const ready = requireReadyClient();
   const message = await withTimeout(ready.getMessageById(messageId), 8000, "Sales report lookup");
   if (!message) return { found: false };
@@ -1194,17 +1194,50 @@ async function salesBriefReceipt(groupId, messageId) {
   }
   const [info, media] = await Promise.all([
     withTimeout(message.getInfo(), 9500, "Sales report receipt").catch(() => null),
-    message.hasMedia
+    diagnostics && message.hasMedia
       ? withTimeout(message.downloadMedia(), 10000, "Sales report attachment").catch(() => null)
       : null
   ]);
-  return {
+  const receipt = {
     found: true, ack: Number.isInteger(message.ack) ? message.ack : null,
     type: message.type, hasMedia: Boolean(message.hasMedia),
     readableImage: media ? Boolean(media.data && media.mimetype?.startsWith("image/")) : null,
     deliveredCount: Array.isArray(info?.delivery) ? info.delivery.length : null,
     readCount: Array.isArray(info?.read) ? info.read.length : null,
     deliveryRemaining: Number.isInteger(info?.deliveryRemaining) ? info.deliveryRemaining : null
+  };
+  if (diagnostics && message.ack === -1) {
+    const raw = message.rawData || {};
+    const code = raw.sendErrorCode ?? raw.errorCode ?? raw.deviceSentMessageErrorCode;
+    if (Number.isInteger(code)) receipt.sendErrorCode = code;
+    receipt.group = await withTimeout(salesPostingStatus(ready, groupId), 7000, "Sales posting status").catch(() => null);
+  }
+  return receipt;
+}
+
+async function salesPostingStatus(ready, groupId) {
+  const group = await ready.getChatById(groupId);
+  if (group?.id?._serialized !== groupId || !group.isGroup) return null;
+  const own = ready.info?.wid?._serialized;
+  const members = group.participants;
+  const ownIds = new Set([own].filter(Boolean));
+  if (own && !members?.some(p => ownIds.has(p.id?._serialized))) {
+    try {
+      const [pair] = await ready.getContactLidAndPhone([own]);
+      for (const id of [pair?.pn, pair?.lid]) if (id) ownIds.add(id);
+    } catch { /* Keep membership unknown if the sender's second identity is unavailable. */ }
+  }
+  const member = members?.find(p => ownIds.has(p.id?._serialized));
+  const allComparable = Array.isArray(members) && members.every(p =>
+    [...ownIds].some(id => id.split("@")[1] === p.id?._serialized?.split("@")[1]));
+  const metadata = group.groupMetadata || {};
+  return {
+    participants: Array.isArray(members) ? members.length : null,
+    senderMember: member ? true : allComparable ? false : null,
+    senderAdmin: member ? Boolean(member.isAdmin || member.isSuperAdmin) : null,
+    readOnly: group.isReadOnly ?? null,
+    adminsOnly: metadata.announce ?? null,
+    lidAddressing: metadata.isLidAddressingMode ?? null
   };
 }
 

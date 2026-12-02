@@ -285,7 +285,7 @@ test("sendContactMessage makes exactly one sendMessage() call when dispatched bu
   assert.equal(readyClient.calls.length, 1, "no fallback candidate id may be tried after a real dispatch");
 });
 
-test("sendContactMessage passes media as caption when provided, still exactly one call", async () => {
+test("sendContactMessage retains caption and document mode for direct chat media, exactly once", async () => {
   const sentMessage = { id: { _serialized: "abc123" } };
   const readyClient = fakeReadyClient(sentMessage);
   __setTestClient(readyClient, whatsappClient._STATUS.READY);
@@ -294,5 +294,43 @@ test("sendContactMessage passes media as caption when provided, still exactly on
   await sendContactMessage({ contact: "+19196243916", message: "caption text", imageBase64, imageFilename: "photo.png" });
 
   assert.equal(readyClient.calls.length, 1);
-  assert.deepEqual(readyClient.calls[0].options, { caption: "caption text" });
+  assert.deepEqual(readyClient.calls[0].options, { caption: "caption text", sendMediaAsDocument: true });
+});
+
+test("Sales group inline and document images each make just one send", async () => {
+  for (const asDocument of [false, true]) {
+    const ready = fakeReadyClient({id:{_serialized:"true_sales@g.us_sample"}});
+    __setTestClient(ready,whatsappClient._STATUS.READY);
+    await sendContactMessage({contact:"sales@g.us",message:"TEST",imageBase64:"YWJj",imageFilename:"sample.jpg",imageAsDocument:asDocument});
+    assert.equal(ready.calls.length,1);
+    assert.deepEqual(ready.calls[0].options,{caption:"TEST",sendMediaAsDocument:asDocument});
+  }
+});
+
+test("Sales receipt distinguishes submission from recipient delivery and checks the attachment separately", async () => {
+  const id="true_sales@g.us_sample";
+  const data={id:{_serialized:id},to:"sales@g.us",fromMe:true,ack:1,type:"image",hasMedia:true,
+    getInfo:async()=>({delivery:[],read:[],deliveryRemaining:4}),
+    downloadMedia:async()=>({data:"YWJj",mimetype:"image/jpeg"})};
+  const ready=fakeReadyClient({});
+  ready.getMessageById=async()=>data;
+  __setTestClient(ready,whatsappClient._STATUS.READY);
+  const result=await whatsappClient.salesBriefReceipt("sales@g.us",id);
+  assert.equal(result.deliveredCount,0);
+  assert.equal(result.readableImage,true);
+  assert.equal(result.ack,1);
+  data.getInfo=async()=>null;
+  assert.equal((await whatsappClient.salesBriefReceipt("sales@g.us",id)).deliveredCount,null);
+  data.ack=-1;
+  ready.info={wid:{_serialized:"123@c.us"}};
+  ready.getContactLidAndPhone=async()=>[{pn:"123@c.us",lid:"abc@lid"}];
+  ready.getChatById=async()=>({isGroup:true,id:{_serialized:"sales@g.us"},isReadOnly:true,
+    groupMetadata:{announce:true},participants:[{id:{_serialized:"abc@lid"},isAdmin:false}]});
+  const rejected=await whatsappClient.salesBriefReceipt("sales@g.us",id);
+  assert.equal(rejected.group.senderMember,true);
+  assert.equal(rejected.group.senderAdmin,false);
+  assert.equal(rejected.group.adminsOnly,true);
+  assert.equal(rejected.group.readOnly,true);
+  data.to="elsewhere@g.us";
+  await assert.rejects(whatsappClient.salesBriefReceipt("sales@g.us",id),/identity mismatch/);
 });

@@ -54,9 +54,17 @@ test('report receipt checks are scoped to an existing outgoing Sales brief',asyn
  assert.equal((await auth(request(app).post('/leave-planning/sales-brief-receipt')).send({reportKey:'brief:private'})).status,422);
  const send=(contact)=>auth(request(app).post('/leave-planning/send-contact')).set('X-Idempotency-Key',key).send({contact,message:'TEST',imageBase64:'abc',imageFilename:'test.jpg',imageAsDocument:true});
  assert.equal((await send('other@g.us')).status,409);
- assert.equal((await send('sales@g.us')).status,200);
+ let submissions=0;
+ const submit=client.sendContactMessage;
+ client.sendContactMessage=async payload=>{submissions++;return submit(payload);};
  client.salesBriefReceipt=async(group,id)=>{assert.equal(group,'sales@g.us');assert.equal(id,'true_sales@g.us_report');return {found:true,ack:1,deliveredCount:0};};
+ assert.equal((await send('sales@g.us')).body.state,'DELIVERY_PENDING');
  assert.equal((await receipt()).body.deliveredCount,0);
+ client.salesBriefReceipt=async()=>({found:true,ack:-1,deliveredCount:0});
+ assert.equal((await send('sales@g.us')).body.state,'WHATSAPP_REJECTED');
+ client.salesBriefReceipt=async()=>({found:true,ack:1,deliveredCount:2});
+ assert.equal((await send('sales@g.us')).body.delivery,'received');
+ assert.equal(submissions,1);
  client.listGroups=async()=>[{id:'different@g.us',name:'Sales'}];
  assert.equal((await receipt()).status,409);
 });

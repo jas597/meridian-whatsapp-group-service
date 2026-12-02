@@ -70,6 +70,23 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   if(groups.length!==1)throw new Error('Sales group unavailable');
   return groups[0].id;
  }
+ async function respondToBrief(res, record, {salesReport, contact, cached}) {
+  const body = {...record.body, ...(cached ? {cached:true} : {})};
+  if (!salesReport || !body.messageId) return res.status(record.statusCode).json(body);
+  const unconfirmed = {success:false, messageId:body.messageId, state:'DELIVERY_PENDING'};
+  if (!identity().ready) return res.status(503).json(unconfirmed);
+  try {
+   if (contact !== await salesGroup() || !body.messageId.startsWith('true_'+contact+'_')) {
+    return res.status(409).json({...unconfirmed,state:'SALES_GROUP_MISMATCH'});
+   }
+   const receipt = await whatsappClient.salesBriefReceipt(contact,body.messageId,{diagnostics:false});
+   if (receipt.found && (receipt.readCount > 0 || receipt.deliveredCount > 0 || receipt.ack >= 2)) {
+    return res.json({...body,delivery:'received'});
+   }
+   if (receipt.ack === -1) return res.status(502).json({...unconfirmed,state:'WHATSAPP_REJECTED'});
+  } catch { /* Keep the saved ID so later checks never send a second copy. */ }
+  return res.status(503).json(unconfirmed);
+ }
  router.post('/leave-planning/sales-brief-receipt',async(req,res)=>{
   res.set('Cache-Control','no-store');
   const key=req.body?.reportKey;
@@ -89,16 +106,17 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
  router.post('/leave-planning/send-contact',async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{contact,message,imageBase64,imageFilename}=req.body||{};
   const asDocument=req.body?.imageAsDocument===true;
+  const salesReport=/^brief:sales-(?:sample-|tours:|sales:)/.test(key);
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
   if(!/^brief:[a-zA-Z0-9_:.-]{1,180}$/.test(key)||typeof contact!=='string'||!contact.trim()||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid internal brief notification.');
   if(imageBase64!=null&&typeof imageBase64!=='string')return blocked('Invalid brief image.');
   if(asDocument&&(!key.startsWith('brief:sales-')||!imageBase64))return blocked('Invalid Sales report attachment.');
   const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({contact,message,imageBase64:imageBase64||'',imageFilename:imageFilename||'',...(asDocument?{imageAsDocument:true}:{})}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
-  try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
+  try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return respondToBrief(res,old,{salesReport,contact,cached:true});}
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
-  if(asDocument){
+  if(asDocument||salesReport){
    try{if(contact!==(await salesGroup()))return blocked('Sales group mismatch.');}
    catch{return blocked('Sales group unavailable.');}
   }
@@ -113,7 +131,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};
   }catch(error){logger.error({error:error?.message,stack:error?.stack,contact:sendTarget},'Leave-planning direct contact send failed');/* Any exception after dispatch may have sent. Never auto-repeat as a new message. */}
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
-  return res.status(outcome.statusCode).json(outcome.body);
+  return respondToBrief(res,outcome,{salesReport,contact,cached:false});
  });
 
  router.post(['/leave-planning/execution-status','/leave-planning/eventa-sales-status'],async(req,res)=>{
