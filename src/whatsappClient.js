@@ -1210,26 +1210,36 @@ async function salesBriefReceipt(groupId, messageId, { diagnostics = true } = {}
     const raw = message.rawData || {};
     const code = raw.sendErrorCode ?? raw.errorCode ?? raw.deviceSentMessageErrorCode;
     if (Number.isInteger(code)) receipt.sendErrorCode = code;
-    receipt.group = await withTimeout(salesPostingStatus(ready, groupId), 7000, "Sales posting status").catch(() => null);
+    receipt.group = await salesPostingStatus(groupId).catch(() => null);
   }
   return receipt;
 }
 
-async function salesPostingStatus(ready, groupId) {
+function salesPostingStatus(groupId) {
+  return withTimeout(readSalesPostingStatus(requireReadyClient(), groupId), 7000, "Sales posting status");
+}
+
+async function readSalesPostingStatus(ready, groupId) {
   const group = await ready.getChatById(groupId);
   if (group?.id?._serialized !== groupId || !group.isGroup) return null;
-  const own = ready.info?.wid?._serialized;
+  const userId = value => {
+    const raw = typeof value === "string" ? value :
+      value?._serialized || value?.$1 || (value?.user && value?.server ? value.user+"@"+value.server : "");
+    return raw.replace(/:\d+(?=@)/, "").replace(/@s\.whatsapp\.net$/, "@c.us");
+  };
+  const own = userId(ready.info?.wid);
   const members = group.participants;
   const ownIds = new Set([own].filter(Boolean));
-  if (own && !members?.some(p => ownIds.has(p.id?._serialized))) {
+  if (own && !members?.some(p => ownIds.has(userId(p.id)))) {
     try {
       const [pair] = await ready.getContactLidAndPhone([own]);
-      for (const id of [pair?.pn, pair?.lid]) if (id) ownIds.add(id);
+      for (const id of [pair?.pn, pair?.lid]) if (id) ownIds.add(userId(id));
     } catch { /* Keep membership unknown if the sender's second identity is unavailable. */ }
   }
-  const member = members?.find(p => ownIds.has(p.id?._serialized));
-  const allComparable = Array.isArray(members) && members.every(p =>
-    [...ownIds].some(id => id.split("@")[1] === p.id?._serialized?.split("@")[1]));
+  const member = members?.find(p => ownIds.has(userId(p.id)));
+  const knownDomains = new Set([...ownIds].map(id => id.split("@")[1]));
+  const allComparable = Array.isArray(members) && members.length > 0 &&
+    members.every(p => knownDomains.has(userId(p.id).split("@")[1]));
   const metadata = group.groupMetadata || {};
   return {
     participants: Array.isArray(members) ? members.length : null,
@@ -1372,6 +1382,7 @@ module.exports = {
   resolveExecutionGroup,
   resolveSalesGroup,
   salesBriefReceipt,
+  salesPostingStatus,
   listInboundMessages,
   appendInboundMessage,
   sendGroupMessage,

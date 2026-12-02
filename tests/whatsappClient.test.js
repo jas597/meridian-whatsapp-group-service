@@ -331,6 +331,10 @@ test("Sales receipt distinguishes submission from recipient delivery and checks 
   assert.equal(rejected.group.senderAdmin,false);
   assert.equal(rejected.group.adminsOnly,true);
   assert.equal(rejected.group.readOnly,true);
+  ready.info={wid:{_serialized:"123:7@s.whatsapp.net"}};
+  ready.getChatById=async()=>({isGroup:true,id:{_serialized:"sales@g.us"},
+    groupMetadata:{},participants:[{id:{$1:"123@c.us"}}]});
+  assert.equal((await whatsappClient.salesPostingStatus("sales@g.us")).senderMember,true);
   data.to="elsewhere@g.us";
   await assert.rejects(whatsappClient.salesBriefReceipt("sales@g.us",id),/identity mismatch/);
 });

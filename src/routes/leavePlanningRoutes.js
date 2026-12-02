@@ -117,7 +117,14 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
   if(asDocument||salesReport){
-   try{if(contact!==(await salesGroup()))return blocked('Sales group mismatch.');}
+   try{
+    if(contact!==(await salesGroup()))return blocked('Sales group mismatch.');
+    if(salesReport){
+     const posting=await whatsappClient.salesPostingStatus(contact);
+     if(posting?.senderMember!==true)return blocked('Meridian 6470 membership in Sales could not be verified.');
+     if(posting.adminsOnly && !posting.senderAdmin)return blocked('Only Sales group admins may post.');
+    }
+   }
    catch{return blocked('Sales group unavailable.');}
   }
   try{

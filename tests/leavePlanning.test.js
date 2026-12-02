@@ -57,6 +57,13 @@ test('report receipt checks are scoped to an existing outgoing Sales brief',asyn
  let submissions=0;
  const submit=client.sendContactMessage;
  client.sendContactMessage=async payload=>{submissions++;return submit(payload);};
+ client.salesPostingStatus=async()=>({senderMember:false});
+ assert.equal((await send('sales@g.us')).body.state,'NOT_ATTEMPTED');
+ assert.equal(submissions,0);
+ client.salesPostingStatus=async()=>({senderMember:true,adminsOnly:true,senderAdmin:false});
+ assert.equal((await send('sales@g.us')).body.state,'NOT_ATTEMPTED');
+ assert.equal(submissions,0);
+ client.salesPostingStatus=async()=>({senderMember:true});
  client.salesBriefReceipt=async(group,id)=>{assert.equal(group,'sales@g.us');assert.equal(id,'true_sales@g.us_report');return {found:true,ack:1,deliveredCount:0};};
  assert.equal((await send('sales@g.us')).body.state,'DELIVERY_PENDING');
  assert.equal((await receipt()).body.deliveredCount,0);
