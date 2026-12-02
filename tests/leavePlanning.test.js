@@ -10,3 +10,20 @@ test('persistent duplicate protection and changed-payload conflict',async t=>{co
 test('uncertain sends are durable and never repeated',async t=>{const {app,client}=setup(t);let calls=0;client.sendContactMessage=async()=>{calls++;throw Error('Connection lost after dispatch');};await configure(app);assert.equal((await send(app)).body.state,'SEND_ATTEMPTED_UNCONFIRMED');assert.equal((await send(app)).body.cached,true);assert.equal(calls,1);});
 test('group must be configured and still be joined',async t=>{const {app,client}=setup(t);assert.equal((await send(app)).body.state,'NOT_ATTEMPTED');await configure(app);client.listGroups=async()=>[];assert.equal((await send(app)).body.state,'NOT_ATTEMPTED');});
 test('pairing stays authenticated and exposes only the existing QR',async t=>{const {app,client}=setup(t);client.getStatus=()=> 'qr_required';client.getQrDataUrl=()=> 'data:image/png;base64,dGVzdA==';client.initializeWhatsApp=()=>{throw Error('Do not reset a paired session');};assert.equal((await request(app).post('/leave-planning/pairing')).status,401);const r=await auth(request(app).post('/leave-planning/pairing'));assert.equal(r.status,200);assert.equal(r.body.qrDataUrl,'data:image/png;base64,dGVzdA==');});
+
+test('Eventa delivers once to Sales with the verified mentions when one tag is unavailable',async t=>{
+  const {app,client}=setup(t);
+  let sends=0;
+  client.resolveSalesGroup=async (_contacts,allowPartial)=>{
+    if(!allowPartial)throw Error("Could not verify Marcus's WhatsApp membership in Sales.");
+    return {groupId:'sales@g.us',mentions:['maria@lid'],missingMentions:['Marcus']};
+  };
+  client.sendContactMessage=async ({contact,mentions,message})=>{
+    assert.equal(contact,'sales@g.us');assert.deepEqual(mentions,['maria@lid']);
+    assert.ok(message.includes('For Maria and Marcus'));sends++;return {messageId:'sample'};
+  };
+  const send=()=>auth(request(app).post('/leave-planning/send-eventa-sales'))
+    .set('X-Idempotency-Key','eventa-sales:'+'a'.repeat(64)).send({message:'Sample existing inquiry'});
+  assert.deepEqual((await send()).body.missingMentions,['Marcus']);
+  assert.equal((await send()).body.cached,true);assert.equal(sends,1);
+});

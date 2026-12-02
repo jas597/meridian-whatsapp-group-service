@@ -87,10 +87,11 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
-  let target=groupId,mentions,body=message;
+  let target=groupId,mentions,missingMentions,body=message;
   if(execution||sales){
    try {
-    ({groupId:target,mentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
+    ({groupId:target,mentions,missingMentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts,true) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
+    if(sales)body+='\n\nFor Maria and Marcus';
     body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    } catch(error) {return blocked(error.message);}
   }
@@ -104,7 +105,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   }catch(e){if(e.code==='EEXIST')return res.status(502).json(unknown.body);return blocked('Leave notification storage or group is unavailable.');}
   let outcome=unknown;
-  try{const sent=await whatsappClient.sendContactMessage({contact:target,message:body,...(mentions?{mentions}:{})});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};}
+  try{const sent=await whatsappClient.sendContactMessage({contact:target,message:body,...(mentions?{mentions}:{})});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt,...(missingMentions?{missingMentions}:{})}};}
   catch{/* Any exception after dispatch may have sent. Never retry as a new message. */}
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
   return res.status(outcome.statusCode).json(outcome.body);

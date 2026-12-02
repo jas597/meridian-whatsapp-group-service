@@ -1093,11 +1093,19 @@ async function resolveExecutionGroup(preferredContacts = {}) {
   return resolveGroupMembers(ready, groups[0].id, "Execution", ["Jawa", "Kim"], preferredContacts);
 }
 
-async function resolveSalesGroup(preferredContacts = {}) {
+async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false) {
   const ready = requireReadyClient();
   const sales = (await listGroups()).filter(g => g.name.trim().toLowerCase() === "sales");
   if (sales.length !== 1) throw new Error("Could not identify one Sales group.");
-  return resolveGroupMembers(ready, sales[0].id, "Sales", ["Maria", "Marcus"], preferredContacts);
+  try {
+    return await resolveGroupMembers(ready, sales[0].id, "Sales", ["Maria", "Marcus"], preferredContacts);
+  } catch (error) {
+    // Existing-client questions still go to the intended Sales group when the
+    // supplied Marcus phone is not in it. Keep the readiness check strict.
+    if (!allowMariaOnly || error.message !== "Could not verify Marcus's WhatsApp membership in Sales.") throw error;
+    const result = await resolveGroupMembers(ready, sales[0].id, "Sales", ["Maria"], preferredContacts);
+    return {...result, missingMentions:["Marcus"]};
+  }
 }
 
 async function resolveGroupMembers(ready, groupId, groupName, names, preferredContacts) {
@@ -1170,7 +1178,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     }
     return matches[0].id;
   }));
-  if (new Set(mentions).size !== 2) throw new Error("The mentions must identify two different staff members.");
+  if (new Set(mentions).size !== names.length) throw new Error("The mentions must identify distinct staff members.");
   return { groupId, mentions };
 }
 
