@@ -25,6 +25,31 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   try{return res.json({...state,group:selected(),groups:state.ready?await whatsappClient.listGroups():[]});}
   catch{return res.status(503).json({...state,error:'WhatsApp groups could not be checked.'});}
  });
+
+ router.post('/leave-planning/sales-tour-updates',async(req,res)=>{
+  const start=Date.parse(req.body?.start), end=Date.parse(req.body?.end);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>25*60*60*1000)return res.status(422).json({error:'Choose one reporting day.'});
+  if(!identity().ready)return res.status(409).json({error:'Reconnect Meridian business WhatsApp.'});
+  try {
+   const groups=(await whatsappClient.listGroups()).filter(g=>g.name.trim().toLowerCase()==='sales');
+   if(groups.length!==1)return res.status(409).json({error:'Sales group unavailable.'});
+   const rows=whatsappClient.listInboundMessages({since:new Date(start).toISOString(), groupId:groups[0].id, limit:10001});
+   if(rows.length>10000)return res.status(503).json({error:'Sales message window exceeded.'});
+   const updates=[];
+   for(const row of rows){
+    if(Date.parse(row.receivedAt)>=end)continue;
+    const parts=String(row.body||'').split('|').map(x=>x.trim());
+    if(parts.length<2||parts.length>4||!parts[1]||parts[1].length>150)continue;
+    const type=parts[0].toLowerCase().replace(/[- ]+/g,' ');
+    if(!['new tour','tour booked','tour done','walk in'].includes(type))continue;
+    if(parts[2]&&!/^\d{4}-\d{2}-\d{2}$/.test(parts[2]))continue;
+    if(parts[3]&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(parts[3]))continue;
+    updates.push({type,client:parts[1],date:parts[2]||'',time:parts[3]||'',receivedAt:row.receivedAt});
+   }
+   return res.set('Cache-Control','no-store').json({updates});
+  }catch{return res.status(503).json({error:'Sales tour updates unavailable.'});}
+ });
+
  router.post('/leave-planning/pairing',async(_req,res)=>{
   try{
    if(['starting','disconnected'].includes(whatsappClient.getStatus()))await whatsappClient.initializeWhatsApp();

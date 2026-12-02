@@ -27,3 +27,19 @@ test('Eventa delivers once to Sales with the verified mentions when one tag is u
   assert.deepEqual((await send()).body.missingMentions,['Marcus']);
   assert.equal((await send()).body.cached,true);assert.equal(sends,1);
 });
+
+test('reads only recognized manual tour updates from the unique Sales group',async t=>{
+  const {app,client}=setup(t);
+  const window={start:'2026-12-03T05:00:00Z',end:'2026-12-04T00:00:00Z'};
+  const read=()=>auth(request(app).post('/leave-planning/sales-tour-updates')).send(window);
+  assert.equal((await read()).status,409);
+  client.listGroups=async()=>[{id:'sales@g.us',name:'Sales'}];
+  client.listInboundMessages=({groupId})=>{
+    assert.equal(groupId,'sales@g.us');
+    return ['Walk-in | Example Person | 2026-12-03 | 14:30','unrelated private discussion',
+      'Tour done | Example Person | 2026-12-03 | 43:00'].map(body=>({body,receivedAt:'2026-12-03T19:30:00Z'}));
+  };
+  const response=await read();
+  assert.equal(response.status,200);
+  assert.deepEqual(response.body.updates,[{type:'walk in',client:'Example Person',date:'2026-12-03',time:'14:30',receivedAt:'2026-12-03T19:30:00Z'}]);
+});

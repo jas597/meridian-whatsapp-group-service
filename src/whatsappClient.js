@@ -136,7 +136,7 @@ function appendInboundMessage(record) {
   fs.appendFileSync(filePath, `${JSON.stringify(record)}\n`, "utf8");
 }
 
-function listInboundMessages({ since = "", contact = "", limit = 200 } = {}) {
+function listInboundMessages({ since = "", contact = "", groupId = "", limit = 200 } = {}) {
   const filePath = inboundMessagesFile();
   if (!fs.existsSync(filePath)) {
     return [];
@@ -159,6 +159,7 @@ function listInboundMessages({ since = "", contact = "", limit = 200 } = {}) {
       const rowTime = Date.parse(row.receivedAt || "");
       const rowContact = normalizeMessageContact(row.contact || row.from || "");
       return (!sinceTime || rowTime >= sinceTime)
+        && (!groupId || row.from === groupId)
         && (!normalizedContact || rowContact === normalizedContact);
     });
 
