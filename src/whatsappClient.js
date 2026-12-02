@@ -1124,24 +1124,52 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     } catch { /* Phone identities already readable from contacts remain usable. */ }
   }
   const phoneKey = value => String(value || "").split("@")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-  const mentions = names.map(name => {
+  const mentions = await Promise.all(names.map(async name => {
     const configured = String(preferredContacts[name] || "").trim();
     const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
-    const matches = contacts.filter(({id, contact}) => {
-      const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
-      if (targetNumber && numbers.includes(targetNumber)) return true;
-      if (targetNumber) return false;
-      const aliases = [targetName];
-      return [contact.name, contact.pushname, contact.shortName]
-        .some(value => {
-          const normalized = String(value || "").toLowerCase();
-          return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).some(word => aliases.includes(word)));
-        });
+    const matchingIds = new Set();
+    let registered = false;
+    if (targetNumber && groupName === "Sales") {
+      const digits = configured.replace(/\D/g, "");
+      const pn = (digits.length === 10 ? "1" + digits : digits) + "@c.us";
+      matchingIds.add(pn);
+      // A bulk LID lookup rejects in full when even one other participant
+      // cannot be resolved. Resolve the staff member's own phone separately.
+      try {
+        const wid = await ready.getNumberId(pn);
+        if (wid?._serialized) {matchingIds.add(wid._serialized); registered = true;}
+      } catch { /* Group metadata can still establish the match. */ }
+      try {
+        for (const pair of await ready.getContactLidAndPhone([pn])) {
+          if (phoneKey(pair.pn) === targetNumber && pair.lid) matchingIds.add(pair.lid);
+        }
+      } catch { /* Try each remaining member without losing successful lookups. */ }
+    }
+    let matches = contacts.filter(({id, contact}) => {
+      if (targetNumber) {
+        const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
+        return matchingIds.has(id) || numbers.includes(targetNumber);
+      }
+      return [contact.name, contact.pushname, contact.shortName].some(value => {
+        const normalized = String(value || "").toLowerCase().trim();
+        return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).includes(targetName));
+      });
     });
-    if (matches.length !== 1) throw new Error(`Could not verify ${name}'s WhatsApp membership in ${groupName}.`);
+    if (!matches.length && targetNumber && groupName === "Sales" && ready.getContactLidAndPhone) {
+      const checked = await Promise.allSettled(contacts.filter(row => row.id.endsWith("@lid")).map(async row => {
+        const [pair] = await ready.getContactLidAndPhone([row.id]);
+        return pair && phoneKey(pair.pn) === targetNumber ? row : null;
+      }));
+      matches = checked.filter(x => x.status === "fulfilled" && x.value).map(x => x.value);
+    }
+    if (matches.length !== 1) {
+      if (groupName === "Sales") logger.warn({member:name, providedNumber:Boolean(targetNumber), registered,
+        resolvedIds:matchingIds.size, matches:matches.length, participants:contacts.length}, "Eventa Sales member verification");
+      throw new Error(`Could not verify ${name}'s WhatsApp membership in ${groupName}.`);
+    }
     return matches[0].id;
-  });
+  }));
   if (new Set(mentions).size !== 2) throw new Error("The mentions must identify two different staff members.");
   return { groupId, mentions };
 }
