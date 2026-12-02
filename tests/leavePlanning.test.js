@@ -43,3 +43,20 @@ test('reads only recognized manual tour updates from the unique Sales group',asy
   assert.equal(response.status,200);
   assert.deepEqual(response.body.updates,[{type:'walk in',client:'Example Person',date:'2026-12-03',time:'14:30',receivedAt:'2026-12-03T19:30:00Z'}]);
 });
+
+test('report receipt checks are scoped to an existing outgoing Sales brief',async t=>{
+ const {app,client}=setup(t);
+ client.listGroups=async()=>[{id:'sales@g.us',name:'Sales'}];
+ client.sendContactMessage=async({imageAsDocument})=>{assert.equal(imageAsDocument,true);return {messageId:'true_sales@g.us_report'};};
+ const key='brief:sales-sample-document-test', receipt=()=>auth(request(app).post('/leave-planning/sales-brief-receipt')).send({reportKey:key});
+ assert.equal((await receipt()).status,404);
+ assert.equal((await request(app).post('/leave-planning/sales-brief-receipt').send({reportKey:key})).status,401);
+ assert.equal((await auth(request(app).post('/leave-planning/sales-brief-receipt')).send({reportKey:'brief:private'})).status,422);
+ const send=(contact)=>auth(request(app).post('/leave-planning/send-contact')).set('X-Idempotency-Key',key).send({contact,message:'TEST',imageBase64:'abc',imageFilename:'test.jpg',imageAsDocument:true});
+ assert.equal((await send('other@g.us')).status,409);
+ assert.equal((await send('sales@g.us')).status,200);
+ client.salesBriefReceipt=async(group,id)=>{assert.equal(group,'sales@g.us');assert.equal(id,'true_sales@g.us_report');return {found:true,ack:1,deliveredCount:0};};
+ assert.equal((await receipt()).body.deliveredCount,0);
+ client.listGroups=async()=>[{id:'different@g.us',name:'Sales'}];
+ assert.equal((await receipt()).status,409);
+});

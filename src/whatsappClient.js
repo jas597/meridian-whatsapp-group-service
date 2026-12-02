@@ -1183,7 +1183,32 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
   return { groupId, mentions };
 }
 
-async function sendContactMessage({ contact, message, imageBase64, imageFilename, mentions }) {
+// Inspect only our own report in the already verified Sales chat. No chat
+// history, media bytes or participant identifiers leave the gateway.
+async function salesBriefReceipt(groupId, messageId) {
+  const ready = requireReadyClient();
+  const message = await withTimeout(ready.getMessageById(messageId), 8000, "Sales report lookup");
+  if (!message) return { found: false };
+  if (!message.fromMe || message.to !== groupId || message.id?._serialized !== messageId) {
+    throw new Error("Sales report identity mismatch");
+  }
+  const [info, media] = await Promise.all([
+    withTimeout(message.getInfo(), 9500, "Sales report receipt").catch(() => null),
+    message.hasMedia
+      ? withTimeout(message.downloadMedia(), 10000, "Sales report attachment").catch(() => null)
+      : null
+  ]);
+  return {
+    found: true, ack: Number.isInteger(message.ack) ? message.ack : null,
+    type: message.type, hasMedia: Boolean(message.hasMedia),
+    readableImage: media ? Boolean(media.data && media.mimetype?.startsWith("image/")) : null,
+    deliveredCount: Array.isArray(info?.delivery) ? info.delivery.length : null,
+    readCount: Array.isArray(info?.read) ? info.read.length : null,
+    deliveryRemaining: Number.isInteger(info?.deliveryRemaining) ? info.deliveryRemaining : null
+  };
+}
+
+async function sendContactMessage({ contact, message, imageBase64, imageFilename, mentions, imageAsDocument = false }) {
   const readyClient = requireReadyClient();
 
   const media = buildImageMedia(imageBase64, imageFilename);
@@ -1232,7 +1257,7 @@ async function sendContactMessage({ contact, message, imageBase64, imageFilename
       // Dispatch once only; never retry a media send as another format.
       sentMessage = await readyClient.sendMessage(contactId, media, {
         caption: message,
-        sendMediaAsDocument: !contactId.endsWith("@g.us"),
+        sendMediaAsDocument: imageAsDocument || !contactId.endsWith("@g.us"),
       });
     } else {
       sentMessage = await readyClient.sendMessage(contactId, message, mentions ? { mentions } : undefined);
@@ -1313,6 +1338,7 @@ module.exports = {
   listGroups,
   resolveExecutionGroup,
   resolveSalesGroup,
+  salesBriefReceipt,
   listInboundMessages,
   appendInboundMessage,
   sendGroupMessage,

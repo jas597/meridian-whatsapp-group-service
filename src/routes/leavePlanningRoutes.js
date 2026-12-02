@@ -65,17 +65,43 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    return res.json({group});
   }catch{return res.status(503).json({error:'The group could not be saved.'});}
  });
+ async function salesGroup(){
+  const groups=(await whatsappClient.listGroups()).filter(g=>g.name.trim().toLowerCase()==='sales');
+  if(groups.length!==1)throw new Error('Sales group unavailable');
+  return groups[0].id;
+ }
+ router.post('/leave-planning/sales-brief-receipt',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const key=req.body?.reportKey;
+  if(typeof key!=='string'||!/^brief:sales-(?:sample-|tours:|sales:)[A-Za-z0-9:.-]{1,120}$/.test(key))return res.status(422).json({error:'Invalid Sales report key.'});
+  if(!identity().ready)return res.status(409).json({error:'Reconnect Meridian business WhatsApp.'});
+  try{
+   const record=JSON.parse(fs.readFileSync(path.join(dir,hash(key)+'.json'),'utf8'));
+   const id=record.body?.messageId, group=await salesGroup();
+   if(!id)return res.json({found:false,submission:record.body?.state||'unknown'});
+   if(typeof id!=='string'||!id.startsWith('true_'+group+'_'))return res.status(409).json({error:'Receipt does not match the Sales group.'});
+   return res.json(await whatsappClient.salesBriefReceipt(group,id));
+  }catch(e){
+   if(e.code==='ENOENT')return res.status(404).json({error:'No saved report receipt.'});
+   return res.status(503).json({error:'WhatsApp receipt unavailable.'});
+  }
+ });
  router.post('/leave-planning/send-contact',async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{contact,message,imageBase64,imageFilename}=req.body||{};
-  const sales=req.path==='/leave-planning/send-eventa-sales';
+  const asDocument=req.body?.imageAsDocument===true;
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
   if(!/^brief:[a-zA-Z0-9_:.-]{1,180}$/.test(key)||typeof contact!=='string'||!contact.trim()||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid internal brief notification.');
   if(imageBase64!=null&&typeof imageBase64!=='string')return blocked('Invalid brief image.');
-  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({contact,message,imageBase64:imageBase64||'',imageFilename:imageFilename||''}));
+  if(asDocument&&(!key.startsWith('brief:sales-')||!imageBase64))return blocked('Invalid Sales report attachment.');
+  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({contact,message,imageBase64:imageBase64||'',imageFilename:imageFilename||'',...(asDocument?{imageAsDocument:true}:{})}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
+  if(asDocument){
+   try{if(contact!==(await salesGroup()))return blocked('Sales group mismatch.');}
+   catch{return blocked('Sales group unavailable.');}
+  }
   try{
    save(file,{fingerprint,...unknown},'wx');
    const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
@@ -83,7 +109,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   let outcome=unknown;
   const sendTarget=contact.trim();
   try{
-   const sent=await whatsappClient.sendContactMessage({contact:sendTarget,message,imageBase64:imageBase64||'',imageFilename:imageFilename||'meridian-daily-brief.jpg'});
+   const sent=await whatsappClient.sendContactMessage({contact:sendTarget,message,imageBase64:imageBase64||'',imageFilename:imageFilename||'meridian-daily-brief.jpg',imageAsDocument:asDocument});
    if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};
   }catch(error){logger.error({error:error?.message,stack:error?.stack,contact:sendTarget},'Leave-planning direct contact send failed');/* Any exception after dispatch may have sent. Never auto-repeat as a new message. */}
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
