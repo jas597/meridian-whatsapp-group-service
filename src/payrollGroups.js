@@ -5,7 +5,8 @@ function selectPayroll(groups, employee) {
   const matches = groups.filter(group => {
     const words = String(group.name).normalize('NFKD').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const has = person => (aliases[person] || [person.toLowerCase()]).some(word => words.includes(word));
-    return group.id.endsWith('@g.us') && words.includes('payroll') && has(employee)
+    const payroll = words.includes('payroll') || (employee === 'Teresa' && words.join(' ') === 'teresa payaroll');
+    return group.id.endsWith('@g.us') && payroll && has(employee)
       && !staff.some(person => person !== employee && has(person))
       && !words.some(word => ['old','archive','archived','test','training','former'].includes(word));
   });

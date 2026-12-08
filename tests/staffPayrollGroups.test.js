@@ -6,6 +6,8 @@ test('only one active, individual payroll group is eligible',()=>{
  assert.equal(selectPayroll(rows,'Olga'),'Payroll Olga@g.us');
  assert.equal(selectPayroll(rows,'Juan'),'Juan Payroll@g.us');
  assert.equal(selectPayroll(rows,'Sanjuana'),'Juana Payroll@g.us');
+ assert.equal(selectPayroll([g('Teresa - Payaroll')],'Teresa'),'Teresa - Payaroll@g.us');
+ assert.throws(()=>selectPayroll([g('Onboarding Olga')],'Olga'));
  assert.throws(()=>selectPayroll([...rows,g('Olga payroll 2')],'Olga'));
  assert.throws(()=>selectPayroll([g('Debbie Payroll','DM@c.us')],'Debbie'));
 });
