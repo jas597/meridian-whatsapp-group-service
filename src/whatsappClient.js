@@ -1080,7 +1080,13 @@ function waitForMessageAck(rawId, timeoutMs) {
   });
 }
 
-async function resolveExecutionGroup(preferredContacts = {}) {
+async function resolvePayrollGroup(employee, phone) {
+  const groupId = require('./payrollGroups').selectPayroll(await listGroups(), employee);
+  const contacts = phone ? {[employee]:phone} : {};
+  return resolveGroupMembers(requireReadyClient(), groupId, "Payroll", [employee], contacts);
+}
+
+async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "Kim"]) {
   const ready = requireReadyClient();
   const available = await listGroups();
   const exact = available.filter(group => group.name.trim().toLowerCase() === "execution");
@@ -1091,7 +1097,7 @@ async function resolveExecutionGroup(preferredContacts = {}) {
       "Execution WhatsApp group could not be uniquely identified");
     throw new Error("Select one WhatsApp group named Execution.");
   }
-  return resolveGroupMembers(ready, groups[0].id, "Execution", ["Jawa", "Kim"], preferredContacts);
+  return resolveGroupMembers(ready, groups[0].id, "Execution", names, preferredContacts);
 }
 
 async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false) {
@@ -1139,7 +1145,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
     const matchingIds = new Set();
     let registered = false;
-    if (targetNumber && groupName === "Sales") {
+    if (targetNumber && ["Sales","Payroll","Execution"].includes(groupName)) {
       const digits = configured.replace(/\D/g, "");
       const pn = (digits.length === 10 ? "1" + digits : digits) + "@c.us";
       matchingIds.add(pn);
@@ -1165,7 +1171,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
         return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).includes(targetName));
       });
     });
-    if (!matches.length && targetNumber && groupName === "Sales" && ready.getContactLidAndPhone) {
+    if (!matches.length && targetNumber && ["Sales","Payroll","Execution"].includes(groupName) && ready.getContactLidAndPhone) {
       const checked = await Promise.allSettled(contacts.filter(row => row.id.endsWith("@lid")).map(async row => {
         const [pair] = await ready.getContactLidAndPhone([row.id]);
         return pair && phoneKey(pair.pn) === targetNumber ? row : null;
@@ -1300,6 +1306,7 @@ async function sendContactMessage({ contact, message, imageBase64, imageFilename
       // Dispatch once only; never retry a media send as another format.
       sentMessage = await readyClient.sendMessage(contactId, media, {
         caption: message,
+        ...(mentions ? {mentions} : {}),
         sendMediaAsDocument: imageAsDocument || !contactId.endsWith("@g.us"),
       });
     } else {
@@ -1379,6 +1386,7 @@ module.exports = {
   getSenderIdentity,
   getQrDataUrl,
   listGroups,
+  resolvePayrollGroup,
   resolveExecutionGroup,
   resolveSalesGroup,
   salesBriefReceipt,

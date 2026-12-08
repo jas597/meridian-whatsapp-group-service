@@ -186,6 +186,50 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
   return res.status(outcome.statusCode).json(outcome.body);
  });
+ // Scheduling routes inherit the authenticated leave-planning boundary.
+ router.post('/leave-planning/staff-schedule/:operation',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const {operation}=req.params;
+  const {employee,phone,contacts={},target,message,imageBase64,since}=req.body||{};
+  if(!['check','replies','send'].includes(operation)||!['payroll','kim','weekly'].includes(target))
+   return res.status(422).json({error:'Invalid scheduling request.'});
+  const key=String(req.get('x-idempotency-key')||'');
+  const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
+  const fingerprint=hash(JSON.stringify([target,employee||'',message||'',imageBase64||'']));
+  const file=path.join(dir,hash(key)+'.json');
+  const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
+  if(operation==='send'){
+   if(!/^staff-schedule:[a-f0-9]{64}$/.test(key)||typeof message!=='string'||!message.trim()||message.length>30000||
+      (imageBase64 && (target!=='weekly'||typeof imageBase64!=='string'||imageBase64.length>7000000)))return blocked('Invalid scheduling message.');
+   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Scheduling key conflict.');
+    return res.status(old.statusCode).json(old.body);}catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
+  }
+  if(!identity().ready)return blocked('Meridian WhatsApp is disconnected.');
+  let group;
+  try{
+   group=target==='payroll'?await whatsappClient.resolvePayrollGroup(employee,phone):
+      await whatsappClient.resolveExecutionGroup(contacts,target==='weekly'?['Jawa','Kim']:['Kim']);
+  }catch(e){return blocked(e.message);}
+  if(operation==='check')return res.json({ready:true});
+  if(operation==='replies'){
+   const from=Date.parse(since);
+   if(target!=='payroll'||!Number.isFinite(from)||Date.now()-from>9*86400000)return res.status(422).json({error:'Invalid availability window.'});
+   const rows=whatsappClient.listInboundMessages({groupId:group.groupId,since,limit:2001});
+   if(rows.length>2000)return res.status(503).json({error:'Reply window exceeds limit.'});
+   return res.json({replies:rows.filter(r=>r.id && r.author && (group.mentions.includes(r.author)||
+     (phone && String(r.resolvedPhone||'').replace(/\D/g,'')===String(phone).replace(/\D/g,''))))
+     .map(r=>({id:r.id,receivedAt:r.receivedAt,body:String(r.body||'').slice(0,1200)}))});
+  }
+  try{save(file,{fingerprint,...unknown},'wx');}catch(e){return e.code==='EEXIST'?res.status(502).json(unknown.body):blocked('Receipt storage unavailable.');}
+  let result=unknown;
+  try{const sent=await whatsappClient.sendContactMessage({contact:group.groupId,
+   message:message+'\n'+group.mentions.map(id=>'@'+id.split('@')[0]).join(' '),mentions:group.mentions,
+   ...(imageBase64?{imageBase64,imageFilename:'Meridian-weekly-tours.jpg'}:{})});
+   if(sent.messageId)result={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt}};
+  }catch{ /* Ambiguous delivery must never cause a second message. */ }
+  try{save(file+'.tmp',{fingerprint,...result});fs.renameSync(file+'.tmp',file);}catch{}
+  return res.status(result.statusCode).json(result.body);
+ });
  return router;
 }
 module.exports={createLeavePlanningRouter};
