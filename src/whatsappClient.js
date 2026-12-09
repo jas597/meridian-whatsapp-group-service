@@ -1081,9 +1081,13 @@ function waitForMessageAck(rawId, timeoutMs) {
 }
 
 async function resolvePayrollGroup(employee, phone) {
-  const groupId = require('./payrollGroups').selectPayroll(await listGroups(), employee);
+  const ready = requireReadyClient();
+  const groupId = await withTimeout(
+    require('./payrollGroups').findPayrollGroup(ready, await listGroups(), employee, phone),
+    15000, 'Payroll group lookup'
+  );
   const contacts = phone ? {[employee]:phone} : {};
-  return resolveGroupMembers(requireReadyClient(), groupId, "Payroll", [employee], contacts);
+  return resolveGroupMembers(ready, groupId, "Payroll", [employee], contacts);
 }
 
 async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "Kim"]) {
