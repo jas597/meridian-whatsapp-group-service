@@ -91,10 +91,11 @@ function isLidId(value) {
 // whether it actually represents a usable phone number - never guesses from
 // digit similarity: a still-@lid id (WhatsApp had no phone number to give
 // us) is explicitly rejected rather than stored as if it were one.
-function extractResolvedPhone(contact) {
+function extractResolvedPhone(contact, originalId = "") {
   const resolvedId = contact && contact.id && contact.id._serialized ? contact.id._serialized : "";
   const resolvedNumber = contact && contact.number ? String(contact.number) : "";
-  const candidate = resolvedNumber || resolvedId;
+  const candidate = /@(c\.us|s\.whatsapp\.net)$/.test(resolvedId) ? resolvedId.split("@")[0] : resolvedNumber;
+  if ([originalId, resolvedId].some(id => isLidId(id) && normalizeMessageContact(id) === normalizeMessageContact(candidate))) return "";
   if (candidate && !isLidId(candidate)) {
     return normalizeMessageContact(candidate);
   }
@@ -120,7 +121,7 @@ async function resolveSenderPhone(rawSenderId) {
       RESOLVE_CONTACT_TIMEOUT_MS,
       "getContactById()"
     );
-    return extractResolvedPhone(contact);
+    return extractResolvedPhone(contact, rawSenderId);
   } catch (error) {
     logger.warn(
       { rawSenderId, error: error.message, stack: error.stack },
@@ -1090,6 +1091,24 @@ async function resolvePayrollGroup(employee, phone) {
   return resolveGroupMembers(ready, groupId, "Payroll", [employee], contacts);
 }
 
+// Before a reminder, reconcile the saved inbox against the verified group's chat.
+async function payrollHistory(groupId, since) {
+  const ready = requireReadyClient();
+  const chat = await ready.getChatById(groupId);
+  if (!chat?.isGroup || chat.id?._serialized !== groupId) throw new Error("Payroll chat could not be verified.");
+  const start = Date.parse(since);
+  for (const limit of [100, 500, 2000]) {
+    const messages = await withTimeout(chat.fetchMessages({limit}), 8000, "Payroll history");
+    if (!messages.some(m => m.timestamp > 0 && m.timestamp * 1000 <= start)) {
+      if (messages.length < limit) break;
+      continue;
+    }
+    return messages.filter(m => !m.fromMe && m.from === groupId && m.timestamp * 1000 >= start && m.author && m.body)
+      .map(m => ({id:m.id?._serialized, author:m.author, body:m.body, receivedAt:new Date(m.timestamp * 1000).toISOString()}));
+  }
+  throw new Error("Payroll history did not cover the original request.");
+}
+
 async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "Kim"]) {
   const ready = requireReadyClient();
   const available = await listGroups();
@@ -1143,6 +1162,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     } catch { /* Phone identities already readable from contacts remain usable. */ }
   }
   const phoneKey = value => String(value || "").split("@")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  const payrollAuthors = new Set();
   const mentions = await Promise.all(names.map(async name => {
     const configured = String(preferredContacts[name] || "").trim();
     const targetNumber = /^[+0-9(). -]+$/.test(configured) ? phoneKey(configured) : "";
@@ -1167,7 +1187,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     }
     let matches = contacts.filter(({id, contact}) => {
       if (targetNumber) {
-        const numbers = [id.endsWith("@c.us") ? id : "", contact.number, phoneIds.get(id)].map(phoneKey);
+        const numbers = [id.endsWith("@c.us") ? id : "", extractResolvedPhone(contact, id), phoneIds.get(id)].map(phoneKey);
         return matchingIds.has(id) || numbers.includes(targetNumber);
       }
       return [contact.name, contact.pushname, contact.shortName].some(value => {
@@ -1187,10 +1207,21 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
         resolvedIds:matchingIds.size, matches:matches.length, participants:contacts.length}, "Eventa Sales member verification");
       throw new Error(`Could not verify ${name}'s WhatsApp membership in ${groupName}.`);
     }
+    if (groupName === "Payroll") {
+      const member = matches[0].id;
+      payrollAuthors.add(member);
+      for (const id of matchingIds) payrollAuthors.add(id);
+      for (const [lid, pn] of phoneIds) {
+        if (member === lid || (targetNumber && phoneKey(pn) === targetNumber)) {
+          payrollAuthors.add(lid);
+          payrollAuthors.add(pn + "@c.us");
+        }
+      }
+    }
     return matches[0].id;
   }));
   if (new Set(mentions).size !== names.length) throw new Error("The mentions must identify distinct staff members.");
-  return { groupId, mentions };
+  return groupName === "Payroll" ? {groupId, mentions, replyAuthors:[...payrollAuthors]} : {groupId, mentions};
 }
 
 // Inspect only our own report in the already verified Sales chat. No chat
@@ -1391,6 +1422,7 @@ module.exports = {
   getQrDataUrl,
   listGroups,
   resolvePayrollGroup,
+  payrollHistory,
   resolveExecutionGroup,
   resolveSalesGroup,
   salesBriefReceipt,

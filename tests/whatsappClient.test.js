@@ -338,3 +338,20 @@ test("Sales receipt distinguishes submission from recipient delivery and checks 
   data.to="elsewhere@g.us";
   await assert.rejects(whatsappClient.salesBriefReceipt("sales@g.us",id),/identity mismatch/);
 });
+
+test("a privacy ID repeated as contact.number is never a resolved phone",()=>{
+  assert.equal(extractResolvedPhone({id:{_serialized:"12345678901234@lid"},number:"12345678901234"}),"");
+});
+
+test('payroll history covers the request and excludes our messages and other chats',async t=>{
+  const groupId='payroll@g.us';
+  const req={timestamp:100,fromMe:true};
+  const answer={timestamp:102,from:groupId,author:'staff@lid',body:'Saturday off',id:{_serialized:'reply'}};
+  const chat={id:{_serialized:groupId},isGroup:true,fetchMessages:async()=>[req,answer,{...answer,from:'other@g.us'}]};
+  __setTestClient({getChatById:async()=>chat});
+  t.after(()=>__setTestClient(null));
+  const since=new Date(101000).toISOString();
+  assert.deepEqual((await whatsappClient.payrollHistory(groupId,since)).map(r=>r.id),['reply']);
+  chat.fetchMessages=async()=>[answer];
+  await assert.rejects(whatsappClient.payrollHistory(groupId,since),/cover/);
+});

@@ -75,3 +75,16 @@ test('report receipt checks are scoped to an existing outgoing Sales brief',asyn
  client.listGroups=async()=>[{id:'different@g.us',name:'Sales'}];
  assert.equal((await receipt()).status,409);
 });
+
+test('payroll reconciles aliases and late history, isolating uncertain authors',async t=>{
+ const {app,client}=setup(t);
+ client.resolvePayrollGroup=async()=>({groupId:'test@g.us',mentions:['100@c.us'],replyAuthors:['100@c.us','201@lid']});
+ const stamp=new Date().toISOString();
+ const row=(id,author,extra={})=>({id,author,body:'Friday off',receivedAt:stamp,...extra});
+ client.listInboundMessages=()=>[row('a','201@lid'),row('b','202@lid',{resolvedPhone:'202'}),row('c','555@c.us')];
+ client.payrollHistory=async g=>{assert.equal(g,'test@g.us');return [row('a','201@lid'),row('d','100@s.whatsapp.net')];};
+ const get=()=>auth(request(app).post('/leave-planning/staff-schedule/replies')).send({target:'payroll',employee:'Debbie',phone:'100',since:stamp,refreshHistory:true});
+ const r=await get();assert.equal(r.status,200);assert.equal(r.body.historyChecked,true);
+ assert.deepEqual(r.body.replies.map(x=>x.id),['a','d']);assert.deepEqual(r.body.uncertain.map(x=>x.id),['b']);
+ client.payrollHistory=async()=>{throw Error('disconnected')};assert.equal((await get()).status,503);
+});

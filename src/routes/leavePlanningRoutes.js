@@ -216,9 +216,30 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    if(target!=='payroll'||!Number.isFinite(from)||Date.now()-from>9*86400000)return res.status(422).json({error:'Invalid availability window.'});
    const rows=whatsappClient.listInboundMessages({groupId:group.groupId,since,limit:2001});
    if(rows.length>2000)return res.status(503).json({error:'Reply window exceeds limit.'});
-   return res.json({replies:rows.filter(r=>r.id && r.author && (group.mentions.includes(r.author)||
-     (phone && String(r.resolvedPhone||'').replace(/\D/g,'')===String(phone).replace(/\D/g,''))))
-     .map(r=>({id:r.id,receivedAt:r.receivedAt,body:String(r.body||'').slice(0,1200)}))});
+   const normalized = id => String(id || '').replace(/:\d+(?=@)/, '').replace(/@s\.whatsapp\.net$/, '@c.us');
+   const authors=new Set((group.replyAuthors || group.mentions).map(normalized));
+   const digits=value=>String(value||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+   const messages=new Map(rows.map(row=>[row.id,row]));
+   const refresh=req.body.refreshHistory===true;
+   if(refresh){
+    try{
+     for(const row of await whatsappClient.payrollHistory(group.groupId,since)){
+      if(!messages.has(row.id))messages.set(row.id,row);
+     }
+    }catch{return res.status(503).json({error:'Payroll chat history unavailable.'});}
+   }
+   const replies=[], uncertain=[];
+   for(const row of messages.values()){
+    const author=normalized(row.author || row.senderId);
+    if(!author || !row.id || !row.body)continue;
+    const lid=author.endsWith('@lid');
+    const pn=author.endsWith('@c.us') ? digits(author) : digits(row.resolvedPhone);
+    const realPhone=pn && (!lid || pn!==digits(author));
+    const reply={id:row.id,receivedAt:row.receivedAt,body:String(row.body).slice(0,1200)};
+    if(authors.has(author) || (realPhone && phone && pn===digits(phone))) replies.push(reply);
+    else if(lid && !realPhone && /(?:\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d[/-]\d)/i.test(reply.body)) uncertain.push(reply);
+   }
+   return res.json({replies,uncertain,historyChecked:refresh});
   }
   try{save(file,{fingerprint,...unknown},'wx');}catch(e){return e.code==='EEXIST'?res.status(502).json(unknown.body):blocked('Receipt storage unavailable.');}
   let result=unknown;
