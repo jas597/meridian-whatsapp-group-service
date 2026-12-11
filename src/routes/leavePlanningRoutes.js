@@ -141,30 +141,37 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   return respondToBrief(res,outcome,{salesReport,contact,cached:false});
  });
 
- router.post(['/leave-planning/execution-status','/leave-planning/eventa-sales-status'],async(req,res)=>{
+ router.post(['/leave-planning/execution-status','/leave-planning/eventa-sales-status','/leave-planning/website-status'],async(req,res)=>{
   if(!identity().ready)return res.status(409).json({ready:false,error:'Reconnect Meridian business WhatsApp.'});
   try {
-   if(req.path.endsWith('/eventa-sales-status')) await whatsappClient.resolveSalesGroup(req.body?.contacts);
+   if(req.path.endsWith('/website-status')) await whatsappClient.resolveWebsiteGroup(req.body?.contacts,true);
+   else if(req.path.endsWith('/eventa-sales-status')) await whatsappClient.resolveSalesGroup(req.body?.contacts);
    else await whatsappClient.resolveExecutionGroup(req.body?.contacts);
    return res.json({ready:true,sender:EXPECTED_SENDER});
   } catch(error) {
    return res.status(409).json({ready:false,error:error.message});
   }
  });
- router.post(['/leave-planning/send','/leave-planning/send-execution','/leave-planning/send-eventa-sales'],async(req,res)=>{
+ router.post(['/leave-planning/send','/leave-planning/send-execution','/leave-planning/send-eventa-sales','/leave-planning/send-website'],async(req,res)=>{
   const key=String(req.get('x-idempotency-key')||''),{groupId,message}=req.body||{};
+  const website=req.path==='/leave-planning/send-website';
   const execution=req.path==='/leave-planning/send-execution';
   const sales=req.path==='/leave-planning/send-eventa-sales';
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
-  if(!(sales ? /^eventa-sales:[a-f0-9]{64}$/ : execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
-  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify({groupId,message}));
+  if(!(website ? /^eventa-web:[a-f0-9]{64}$/ : sales ? /^eventa-sales:[a-f0-9]{64}$/ : execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
+  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify(website ? {website:true,message,tag:req.body.tag===true} : {groupId,message}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   // Existing durable receipts take precedence even if the connection/group later changes.
   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
   catch(e){if(e.code!=='ENOENT')return res.status(502).json(unknown.body);}
   if(!identity().ready)return blocked('Reconnect Meridian business WhatsApp.');
   let target=groupId,mentions,missingMentions,body=message;
-  if(execution||sales){
+  if(website){
+   try{
+    ({groupId:target,mentions}=await whatsappClient.resolveWebsiteGroup(req.body.contacts,req.body.tag===true));
+    if(mentions.length)body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
+   }catch(error){return blocked(error.message);}
+  } else if(execution||sales){
    try {
     ({groupId:target,mentions,missingMentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts,true) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
     if(sales)body+='\n\nFor Maria and Marcus';
@@ -172,7 +179,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    } catch(error) {return blocked(error.message);}
   }
   try{
-   if(!execution&&!sales){
+   if(!website&&!execution&&!sales){
     const group=selected();
     if(!group||group.id!==groupId)return blocked('Leave Planning group is not configured.');
     if(!(await whatsappClient.listGroups()).some(g=>g.id===groupId))return blocked('Meridian is no longer in the selected group.');

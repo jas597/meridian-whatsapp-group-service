@@ -1123,6 +1123,15 @@ async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "K
   return resolveGroupMembers(ready, groups[0].id, "Execution", names, preferredContacts);
 }
 
+async function resolveWebsiteGroup(contacts = {}, tag = false) {
+  const matches = (await listGroups()).filter(g =>
+    g.name.trim().toLowerCase().replace(/\s*[-–—]\s*/g, "-") === "website-eventa");
+  if (matches.length !== 1) throw new Error("Could not identify one Website-Eventa group.");
+  const groupId = matches[0].id;
+  if (!tag) return {groupId, mentions:[]};
+  return resolveGroupMembers(requireReadyClient(), groupId, "Website-Eventa", ["Maria","Marcus"], contacts);
+}
+
 async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false) {
   const ready = requireReadyClient();
   const sales = (await listGroups()).filter(g => g.name.trim().toLowerCase() === "sales");
@@ -1169,7 +1178,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
     const targetName = (targetNumber ? name : configured || name).toLowerCase();
     const matchingIds = new Set();
     let registered = false;
-    if (targetNumber && ["Sales","Payroll","Execution"].includes(groupName)) {
+    if (targetNumber && ["Sales","Payroll","Execution","Website-Eventa"].includes(groupName)) {
       const digits = configured.replace(/\D/g, "");
       const pn = (digits.length === 10 ? "1" + digits : digits) + "@c.us";
       matchingIds.add(pn);
@@ -1195,7 +1204,7 @@ async function resolveGroupMembers(ready, groupId, groupName, names, preferredCo
         return normalized === targetName || (targetName === name.toLowerCase() && normalized.split(/[^a-z]+/).includes(targetName));
       });
     });
-    if (!matches.length && targetNumber && ["Sales","Payroll","Execution"].includes(groupName) && ready.getContactLidAndPhone) {
+    if (!matches.length && targetNumber && ["Sales","Payroll","Execution","Website-Eventa"].includes(groupName) && ready.getContactLidAndPhone) {
       const checked = await Promise.allSettled(contacts.filter(row => row.id.endsWith("@lid")).map(async row => {
         const [pair] = await ready.getContactLidAndPhone([row.id]);
         return pair && phoneKey(pair.pn) === targetNumber ? row : null;
@@ -1425,6 +1434,7 @@ module.exports = {
   payrollHistory,
   resolveExecutionGroup,
   resolveSalesGroup,
+  resolveWebsiteGroup,
   salesBriefReceipt,
   salesPostingStatus,
   listInboundMessages,
