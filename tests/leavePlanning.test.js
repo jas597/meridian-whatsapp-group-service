@@ -88,3 +88,27 @@ test('payroll reconciles aliases and late history, isolating uncertain authors',
  assert.deepEqual(r.body.replies.map(x=>x.id),['a','d']);assert.deepEqual(r.body.uncertain.map(x=>x.id),['b']);
  client.payrollHistory=async()=>{throw Error('disconnected')};assert.equal((await get()).status,503);
 });
+
+test('Website chat alerts use the dedicated group, preserve both tags, and deduplicate sends', async t => {
+  const {app, client} = setup(t);
+  const sent = [];
+  client.resolveWebsiteGroup = async (_contacts, tag) => ({
+    groupId:'website@g.us', mentions:tag ? ['maria@lid','marcus@lid'] : []
+  });
+  client.sendContactMessage = async payload => {
+    sent.push(payload);
+    return {messageId:'demo-' + sent.length};
+  };
+  const post = (key, tag) => auth(request(app).post('/leave-planning/send-website'))
+    .set('X-Idempotency-Key', 'eventa-web:' + key.repeat(64))
+    .send({groupId:'sales@g.us', message:'Sample notice', tag});
+  assert.equal((await post('a',false)).status,200);
+  assert.equal((await post('b',true)).status,200);
+  assert.equal((await post('b',true)).body.cached,true);
+  assert.equal((await post('b',false)).status,409);
+  assert.deepEqual(sent.map(p=>p.contact),['website@g.us','website@g.us']);
+  assert.deepEqual(sent.map(p=>p.mentions),[[],['maria@lid','marcus@lid']]);
+  client.resolveWebsiteGroup = async () => { throw Error('Website-Eventa group unavailable'); };
+  assert.equal((await post('c',true)).body.state,'NOT_ATTEMPTED');
+  assert.equal(sent.length,2);
+});
