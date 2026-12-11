@@ -1124,9 +1124,13 @@ async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "K
 }
 
 async function resolveWebsiteGroup(contacts = {}, tag = false) {
-  const matches = (await listGroups()).filter(g =>
-    g.name.trim().toLowerCase().replace(/\s*[-–—]\s*/g, "-") === "website-eventa");
-  if (matches.length !== 1) throw new Error("Could not identify one Website-Eventa group.");
+  const groups = await listGroups();
+  const matches = groups.filter(group => group.name.normalize("NFKC").toLowerCase()
+    .replace(/[\s\p{Dash_Punctuation}\p{Format}]+/gu, "") === "websiteeventa");
+  if (matches.length !== 1) {
+    logger.warn({matchCount: matches.length, groupCount: groups.length}, "Website-Eventa group lookup requires attention");
+    throw new Error("Could not identify one Website-Eventa group.");
+  }
   const groupId = matches[0].id;
   if (!tag) return {groupId, mentions:[]};
   return resolveGroupMembers(requireReadyClient(), groupId, "Website-Eventa", ["Maria","Marcus"], contacts);
