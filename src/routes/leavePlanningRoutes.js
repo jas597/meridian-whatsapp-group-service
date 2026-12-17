@@ -158,8 +158,12 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   const execution=req.path==='/leave-planning/send-execution';
   const sales=req.path==='/leave-planning/send-eventa-sales';
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
+  const phase=sales && req.body?.livePhase;
+  const image=phase && req.body.imageBase64;
+  if(phase && !['start','end','page','callback'].includes(phase))return blocked('Invalid chat phase.');
+  if(image && (typeof image!=='string'||image.length>7000000||!image.startsWith('iVBORw0KGgo')))return blocked('Invalid chat image.');
   if(!(website ? /^eventa-web:[a-f0-9]{64}$/ : sales ? /^eventa-sales:[a-f0-9]{64}$/ : execution ? /^execution-email:[a-f0-9]{64}$/ : /^leave:[a-zA-Z0-9_:.-]{1,180}$/).test(key)||typeof message!=='string'||!message.trim()||message.length>10000)return blocked('Invalid group notification.');
-  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify(website ? {website:true,message,tag:req.body.tag===true} : {groupId,message}));
+  const file=path.join(dir,hash(key)+'.json'),fingerprint=hash(JSON.stringify(phase ? {phase,message,image:image||''} : website ? {website:true,message,tag:req.body.tag===true} : {groupId,message}));
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   // Existing durable receipts take precedence even if the connection/group later changes.
   try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.fingerprint!==fingerprint)return blocked('Notification key conflict.');return res.status(old.statusCode).json({...old.body,cached:true});}
@@ -171,6 +175,13 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
     ({groupId:target,mentions}=await whatsappClient.resolveWebsiteGroup(req.body.contacts,req.body.tag===true));
     if(mentions.length)body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    }catch(error){return blocked(error.message);}
+  } else if(phase){
+   try {
+    if(phase==='end'){
+     ({groupId:target,mentions}=await whatsappClient.resolveSalesGroup(req.body.contacts,false,true));
+     body+='\n\n@'+mentions[0].split('@')[0];
+    } else target=await salesGroup();
+   } catch(error){return blocked(error.message);}
   } else if(execution||sales){
    try {
     ({groupId:target,mentions,missingMentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts,true) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
@@ -188,7 +199,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   }catch(e){if(e.code==='EEXIST')return res.status(502).json(unknown.body);return blocked('Leave notification storage or group is unavailable.');}
   let outcome=unknown;
-  try{const sent=await whatsappClient.sendContactMessage({contact:target,message:body,...(mentions?{mentions}:{})});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt,...(missingMentions?{missingMentions}:{})}};}
+  try{const sent=await whatsappClient.sendContactMessage({contact:target,message:body,...(image?{imageBase64:image,imageFilename:'Eventa.png'}:{}),...(mentions?{mentions}:{})});if(sent.messageId)outcome={statusCode:200,body:{success:true,messageId:sent.messageId,sentAt:sent.sentAt,...(missingMentions?{missingMentions}:{})}};}
   catch{/* Any exception after dispatch may have sent. Never retry as a new message. */}
   try{save(file+'.tmp',{fingerprint,...outcome});fs.renameSync(file+'.tmp',file);}catch{}
   return res.status(outcome.statusCode).json(outcome.body);

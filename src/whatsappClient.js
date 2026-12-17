@@ -1139,10 +1139,11 @@ async function resolveWebsiteGroup(contacts = {}, tag = false) {
   return resolveGroupMembers(requireReadyClient(), groupId, "Website-Eventa", ["Maria","Marcus"], contacts);
 }
 
-async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false) {
+async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false, jawaOnly = false) {
   const ready = requireReadyClient();
   const sales = (await listGroups()).filter(g => g.name.trim().toLowerCase() === "sales");
   if (sales.length !== 1) throw new Error("Could not identify one Sales group.");
+  if (jawaOnly) return resolveGroupMembers(ready, sales[0].id, "Sales", ["Jawa"], preferredContacts);
   try {
     return await resolveGroupMembers(ready, sales[0].id, "Sales", ["Maria", "Marcus"], preferredContacts);
   } catch (error) {
