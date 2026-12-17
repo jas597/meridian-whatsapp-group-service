@@ -1135,7 +1135,13 @@ async function sendContactMessage({ contact, message, imageBase64, imageFilename
   let sentMessage;
   try {
     sentMessage = media
-      ? await readyClient.sendMessage(contactId, media, { caption: message })
+      // Direct WhatsApp chats can fail while processing inline schedule images.
+      // Send the original PNG as a file in the same single dispatch.
+      ? await readyClient.sendMessage(contactId, media, {
+          caption: message,
+          ...(imageFilename === "staff-schedule.png" && !contactId.endsWith("@g.us")
+            ? { sendMediaAsDocument: true } : {}),
+        })
       : await readyClient.sendMessage(contactId, message);
   } catch (error) {
     createdWatcher.cancel();
