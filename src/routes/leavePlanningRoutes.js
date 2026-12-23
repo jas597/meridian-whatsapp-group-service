@@ -213,10 +213,21 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
    return res.status(422).json({error:'Invalid scheduling request.'});
   const key=String(req.get('x-idempotency-key')||'');
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
-  if(target==='availability' && (!['Olga','Debbie','Kannan','Jawa'].includes(employee) ||
-     typeof phone!=='string'||!/^1?\d{10}$/.test(phone.replace(/\D/g,''))||operation==='replies'))
-    return blocked('A verified showing agent number is required.');
-  const fingerprint=hash(JSON.stringify([target,employee||'',message||'',imageBase64||'']));
+  const agents={};
+  if(target==='availability'){
+    const requested=req.body.agents??[{name:employee,phone}];
+    if(operation==='replies'||!Array.isArray(requested)||!requested.length||requested.length>4)
+      return blocked('Invalid showing agent list.');
+    for(const agent of requested){
+      const name=agent?.name;
+      const number=typeof agent?.phone==='string'?agent.phone.replace(/\D/g,''):'';
+      if(!['Olga','Debbie','Kannan','Jawa'].includes(name)||!/^1?\d{10}$/.test(number))
+        return blocked('A verified showing agent number is required.');
+      if(agents[name]&&agents[name]!==number)return blocked('Conflicting showing agent numbers.');
+      agents[name]=number;
+    }
+  }
+  const fingerprint=hash(JSON.stringify([target,target==='availability'&&req.body.agents?agents:employee||'',message||'',imageBase64||'']));
   const file=path.join(dir,hash(key)+'.json');
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
   if(operation==='send'){
@@ -228,10 +239,12 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   if(!identity().ready)return blocked('Meridian WhatsApp is disconnected.');
   let group;
   try{
-   group=target==='availability'?await whatsappClient.resolveExecutionGroup({[employee]:phone.replace(/\D/g,'')},[employee]):
+   group=target==='availability'?await whatsappClient.resolveExecutionGroup(agents,Object.keys(agents)):
       target==='payroll'?await whatsappClient.resolvePayrollGroup(employee,phone):
       await whatsappClient.resolveExecutionGroup(contacts,target==='weekly'?['Jawa','Kim']:['Kim']);
   }catch(e){return blocked(e.message);}
+  if(target==='availability' && (group.mentions?.length!==Object.keys(agents).length||new Set(group.mentions).size!==group.mentions.length))
+    return blocked('Could not match every showing agent to a distinct group member.');
   if(operation==='check')return res.json({ready:true});
   if(operation==='replies'){
    const from=Date.parse(since);
