@@ -209,10 +209,13 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   res.set('Cache-Control','no-store');
   const {operation}=req.params;
   const {employee,phone,contacts={},target,message,imageBase64,since}=req.body||{};
-  if(!['check','replies','send'].includes(operation)||!['payroll','kim','weekly'].includes(target))
+  if(!['check','replies','send'].includes(operation)||!['payroll','kim','weekly','availability'].includes(target))
    return res.status(422).json({error:'Invalid scheduling request.'});
   const key=String(req.get('x-idempotency-key')||'');
   const blocked=error=>res.status(409).json({success:false,state:'NOT_ATTEMPTED',error});
+  if(target==='availability' && (!['Olga','Debbie','Kannan','Jawa'].includes(employee) ||
+     typeof phone!=='string'||!/^1?\d{10}$/.test(phone.replace(/\D/g,''))||operation==='replies'))
+    return blocked('A verified showing agent number is required.');
   const fingerprint=hash(JSON.stringify([target,employee||'',message||'',imageBase64||'']));
   const file=path.join(dir,hash(key)+'.json');
   const unknown={statusCode:502,body:{success:false,state:'SEND_ATTEMPTED_UNCONFIRMED'}};
@@ -225,7 +228,8 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   if(!identity().ready)return blocked('Meridian WhatsApp is disconnected.');
   let group;
   try{
-   group=target==='payroll'?await whatsappClient.resolvePayrollGroup(employee,phone):
+   group=target==='availability'?await whatsappClient.resolveExecutionGroup({[employee]:phone.replace(/\D/g,'')},[employee]):
+      target==='payroll'?await whatsappClient.resolvePayrollGroup(employee,phone):
       await whatsappClient.resolveExecutionGroup(contacts,target==='weekly'?['Jawa','Kim']:['Kim']);
   }catch(e){return blocked(e.message);}
   if(operation==='check')return res.json({ready:true});
