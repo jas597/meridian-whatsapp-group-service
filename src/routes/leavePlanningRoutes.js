@@ -145,7 +145,7 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
   if(!identity().ready)return res.status(409).json({ready:false,error:'Reconnect Meridian business WhatsApp.'});
   try {
    if(req.path.endsWith('/website-status')) await whatsappClient.resolveWebsiteGroup(req.body?.contacts,true);
-   else if(req.path.endsWith('/eventa-sales-status')) await whatsappClient.resolveSalesGroup(req.body?.contacts);
+   else if(req.path.endsWith('/eventa-sales-status')) await whatsappClient.resolveWebsiteGroup(req.body?.contacts,true);
    else await whatsappClient.resolveExecutionGroup(req.body?.contacts);
    return res.json({ready:true,sender:EXPECTED_SENDER});
   } catch(error) {
@@ -175,17 +175,17 @@ function createLeavePlanningRouter({whatsappClient,env=process.env}){
     ({groupId:target,mentions}=await whatsappClient.resolveWebsiteGroup(req.body.contacts,req.body.tag===true));
     if(mentions.length)body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    }catch(error){return blocked(error.message);}
-  } else if(phase){
+  } else if(sales){
+   // Retain the Eventa endpoint and receipt keys for existing CRM jobs.
+   const names=phase==='end'?['Jawa']:phase?[]:['Maria','Marcus'];
    try {
-    if(phase==='end'){
-     ({groupId:target,mentions}=await whatsappClient.resolveSalesGroup(req.body.contacts,false,true));
-     body+='\n\n@'+mentions[0].split('@')[0];
-    } else target=await salesGroup();
+    ({groupId:target,mentions,missingMentions}=await whatsappClient.resolveWebsiteGroup(req.body?.contacts,names.length>0,names,true));
+    if(!phase)body+='\n\nFor Maria and Marcus';
+    if(mentions.length)body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    } catch(error){return blocked(error.message);}
-  } else if(execution||sales){
+  } else if(execution){
    try {
-    ({groupId:target,mentions,missingMentions}=sales ? await whatsappClient.resolveSalesGroup(req.body?.contacts,true) : await whatsappClient.resolveExecutionGroup(req.body?.contacts));
-    if(sales)body+='\n\nFor Maria and Marcus';
+    ({groupId:target,mentions,missingMentions}=await whatsappClient.resolveExecutionGroup(req.body?.contacts));
     body+='\n\n'+mentions.map(id=>'@'+id.split('@')[0]).join(' ');
    } catch(error) {return blocked(error.message);}
   }

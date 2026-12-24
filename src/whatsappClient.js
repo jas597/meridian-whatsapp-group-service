@@ -1123,7 +1123,7 @@ async function resolveExecutionGroup(preferredContacts = {}, names = ["Jawa", "K
   return resolveGroupMembers(ready, groups[0].id, "Execution", names, preferredContacts);
 }
 
-async function resolveWebsiteGroup(contacts = {}, tag = false) {
+async function resolveWebsiteGroup(contacts = {}, tag = false, names = ["Maria","Marcus"], bestEffort = false) {
   const groups = await listGroups();
   const matches = groups.filter(group => {
     const title = group.name.normalize("NFKC").toLowerCase()
@@ -1136,7 +1136,19 @@ async function resolveWebsiteGroup(contacts = {}, tag = false) {
   }
   const groupId = matches[0].id;
   if (!tag) return {groupId, mentions:[]};
-  return resolveGroupMembers(requireReadyClient(), groupId, "Website-Eventa", ["Maria","Marcus"], contacts);
+  const ready = requireReadyClient();
+  if (!bestEffort) return resolveGroupMembers(ready, groupId, "Website-Eventa", names, contacts);
+  const mentions = [], missingMentions = [];
+  for (const name of names) {
+    try {
+      const result = await resolveGroupMembers(ready, groupId, "Website-Eventa", [name], contacts);
+      mentions.push(...result.mentions);
+    } catch (error) {
+      if (error.message !== "Could not verify " + name + "'s WhatsApp membership in Website-Eventa.") throw error;
+      missingMentions.push(name);
+    }
+  }
+  return {groupId, mentions:[...new Set(mentions)], missingMentions};
 }
 
 async function resolveSalesGroup(preferredContacts = {}, allowMariaOnly = false, jawaOnly = false) {
