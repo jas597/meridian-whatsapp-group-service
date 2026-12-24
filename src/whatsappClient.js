@@ -254,7 +254,15 @@ function removeStaleSingletonLocks(dirPath) {
 
   const match = /-(\d+)$/.exec(lockTarget);
   const pid = match ? Number(match[1]) : NaN;
-  if (lockTarget && isProcessAlive(pid)) {
+  // This Render disk is exclusive to one instance. A PID on the previous
+  // instance may have been reused by an unrelated local process.
+  const host = require("node:os").hostname();
+  const service = /^(srv-[a-z0-9]+)-[a-z0-9]+-[a-z0-9]+$/.exec(host)?.[1];
+  const owner = match ? lockTarget.slice(0, match.index) : "";
+  const previousInstance = service && owner !== host &&
+    owner.startsWith(service + "-") && /^srv-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$/.test(owner) &&
+    path.resolve(dirPath).startsWith("/var/data/");
+  if (lockTarget && !previousInstance && isProcessAlive(pid)) {
     logger.warn({ lockTarget }, "Chromium SingletonLock appears to be held by a live process; leaving it in place");
     return false;
   }
